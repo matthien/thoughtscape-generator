@@ -26,6 +26,13 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className={`${robotoMono.variable} ${inter.variable}`}>
+      <head>
+        {/* Cards start hidden for the deal-in (see Card's data-deal), which
+            needs JavaScript. Without it, show them as they are. */}
+        <noscript>
+          <style>{`[data-deal]{opacity:1!important;translate:none!important;scale:none!important}`}</style>
+        </noscript>
+      </head>
       {/* suppressHydrationWarning: something on this machine (extension or
           system software) injects class="vc-init" onto <body> before React
           hydrates, which would otherwise trigger a mismatch warning. This

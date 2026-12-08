@@ -43,6 +43,10 @@ async function addDirectors<T extends { external_url: string | null; director: s
  * rows the canvas renders on the main site — just built per request instead
  * of read from a database. Either username is optional, but at least one is
  * expected. If both are given and one feed fails, the other still renders.
+ *
+ * Also returns `renderedAt`, the moment the entries were built. The canvas
+ * works out the NEW badges from it rather than the visitor's clock, so the
+ * server HTML and the browser agree, and so do the layout and the badges.
  */
 export async function getFeedEntries({
   letterboxd,
@@ -50,7 +54,7 @@ export async function getFeedEntries({
 }: {
   letterboxd?: string;
   goodreads?: string;
-}): Promise<MediaEntry[]> {
+}): Promise<{ entries: MediaEntry[]; renderedAt: number }> {
   const [movies, books] = await Promise.allSettled([
     letterboxd ? fetchLetterboxdEntries(letterboxd) : Promise.resolve([]),
     goodreads ? fetchGoodreadsEntries(goodreads) : Promise.resolve([]),
@@ -106,5 +110,6 @@ export async function getFeedEntries({
   // the 50 most recent. Newest first is the order autoLayout() needs: it
   // hands out the spots nearest the center in the order it receives entries.
   entries.sort((a, b) => b.logged_at.localeCompare(a.logged_at));
-  return autoLayout(entries);
+  const renderedAt = Date.now();
+  return { entries: autoLayout(entries, renderedAt), renderedAt };
 }

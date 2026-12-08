@@ -5,10 +5,10 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background-color: #19191b;
+  background-color: var(--mat);
   background-repeat: repeat;
   background-size: 200px 200px;
-  color: #e8e8ea;
+  color: var(--text-primary);
 }
 
 .form {
@@ -33,12 +33,12 @@
 .title {
   font-size: 14px;
   font-weight: 600;
-  color: #ffffff;
+  color: var(--text-primary);
 }
 
 .subtitle {
   font-weight: 400;
-  color: #a5a5a5;
+  color: var(--text-secondary);
 }
 
 .fields {
@@ -61,10 +61,10 @@
   width: 100%;
   height: 48px;
   padding: 0 12px;
-  background: #2d2d2d;
-  border: 1px solid #737378;
+  background: var(--surface-active);
+  border: 1px solid var(--border-light);
   border-radius: 4px;
-  color: #ffffff;
+  color: var(--text-primary);
   font-family: inherit;
   font-size: 14px;
   letter-spacing: -0.28px;
@@ -73,7 +73,7 @@
 
 .input:focus {
   outline: none;
-  border-color: #e8e8ea;
+  border-color: var(--border-strong);
 }
 
 .input[aria-invalid="true"] {
@@ -84,12 +84,12 @@
    the UI, so it reads as "this specific value is wrong", unlike the white
    border for a missing required field. */
 .input.unverified {
-  border-color: #ff6b6b;
+  border-color: var(--text-error);
 }
 
 /* After the focus rule so the label stays red while it's being corrected. */
 .input.unverified + .label {
-  color: #ff6b6b;
+  color: var(--text-error);
 }
 
 /* Floating label: sits inside the field until it's focused or filled, then
@@ -103,7 +103,7 @@
   line-height: 16px;
   font-size: 14px;
   letter-spacing: -0.24px;
-  color: #a5a5a5;
+  color: var(--text-secondary);
   white-space: nowrap;
   pointer-events: none;
   transition: top 150ms ease, font-size 150ms ease, color 150ms ease;
@@ -114,17 +114,17 @@
   top: -8px;
   font-size: 12px;
   /* Cuts a notch in the top border: mat above the line, field fill below. */
-  background: linear-gradient(#19191b 50%, #2d2d2d 50%);
+  background: linear-gradient(var(--mat) 50%, var(--surface-active) 50%);
 }
 
 .input:focus + .label {
-  color: #ffffff;
+  color: var(--text-primary);
 }
 
 .error {
   font-size: 12px;
   letter-spacing: -0.24px;
-  color: #ffffff;
+  color: var(--text-primary);
 }
 
 /* The form-level message above the button: centred under it, and pre-line
@@ -135,13 +135,13 @@
 }
 
 .unverifiedText {
-  color: #ff6b6b;
+  color: var(--text-error);
 }
 
 .hint {
   font-size: 12px;
   letter-spacing: -0.24px;
-  color: #a5a5a5;
+  color: var(--text-secondary);
 }
 
 .add {
@@ -154,7 +154,7 @@
   padding: 0;
   background: none;
   border: none;
-  color: #a5a5a5;
+  color: var(--text-secondary);
   font-family: inherit;
   font-size: 12px;
   letter-spacing: -0.24px;
@@ -164,7 +164,7 @@
 }
 
 .add:hover {
-  color: #ffffff;
+  color: var(--text-primary);
 }
 
 .reveal {
@@ -182,13 +182,12 @@
   align-items: center;
   justify-content: center;
   padding: 0;
-  background: #2d2d2d;
+  background: var(--button-background);
   border: none;
   border-radius: 4px;
-  color: rgba(255, 255, 255, 0.8);
-  box-shadow: 0 4px 2px rgba(0, 0, 0, 0.25);
+  color: var(--icon);
   cursor: pointer;
-  transition: background 120ms ease;
+  transition: background 120ms ease, color 120ms ease;
 }
 
 /* Fades in after the field, but only when the field itself animates in. */
@@ -197,7 +196,8 @@
 }
 
 .hide:hover {
-  background: #4d4d4d;
+  background: var(--button-background-hovered);
+  color: var(--icon-hovered);
 }
 
 /* No room left of the field on a phone: tuck the control inside it. */
@@ -220,12 +220,11 @@
 }
 
 .submit {
-  padding: 6px 12px;
-  background: #2d2d2d;
-  color: #ffffff;
+  padding: 8px 14px;
+  background: var(--button-background);
+  color: var(--text-primary);
   border: none;
   border-radius: 4px;
-  box-shadow: 0 4px 2px rgba(0, 0, 0, 0.25);
   font-family: inherit;
   font-size: 12px;
   letter-spacing: -0.24px;
@@ -234,18 +233,11 @@
 }
 
 .submit:hover:not(:disabled) {
-  background: #4d4d4d;
+  background: var(--button-background-hovered);
 }
 
 .submit:disabled {
   cursor: default;
-}
-
-.add:focus-visible,
-.hide:focus-visible,
-.submit:focus-visible {
-  outline: 2px solid #ffffff;
-  outline-offset: 2px;
 }
 
 @keyframes fieldIn {

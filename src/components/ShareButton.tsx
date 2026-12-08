@@ -76,7 +76,7 @@ export default function ShareButton({
         <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
           <path
             d="M5.8 8.2L8.2 5.8M6.4 3.9L7.3 3a2.4 2.4 0 0 1 3.4 3.4l-0.9 0.9M7.6 10.1L6.7 11a2.4 2.4 0 0 1-3.4-3.4l0.9-0.9"
-            stroke="#ffffff"
+            stroke="currentColor"
             strokeWidth="1.2"
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -92,7 +92,7 @@ export default function ShareButton({
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true" className={styles.check}>
               <path
                 d="M2 6.5L4.75 9L10 3"
-                stroke="#e0ea5e"
+                style={{ stroke: "var(--highlight)" }}
                 strokeWidth="1.5"
                 strokeLinecap="round"
                 strokeLinejoin="round"

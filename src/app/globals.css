@@ -1,6 +1,90 @@
+/*
+ * Colour tokens. Mirrors the Figma variables exactly (file "Untitled",
+ * collections "primitive" and "semantic"; exported to tokens/*.tokens.json),
+ * same names, same aliasing: semantic tokens point at primitives, never at
+ * raw values. Figma's "composed" variables (a primitive at an opacity) are
+ * written as color-mix() of that primitive.
+ *
+ * Use a semantic token in components. Reach for a primitive only when no
+ * semantic token fits yet, and add the missing one in Figma first.
+ *
+ * The grid lines are drawn into an SVG image in src/lib/mat.ts, which CSS
+ * variables can't reach, so they repeat the hex values there.
+ */
+:root {
+  /* primitive / gray */
+  --gray-100: #ffffff;
+  --gray-200: #a5a5a5;
+  --gray-300: #737378;
+  --gray-400: #4a4a4c;
+  --gray-500: #2b2b2e;
+  --gray-600: #222224;
+  --gray-700: #19191b;
+  --gray-800: #0b0b0c;
+
+  /* primitive / accent */
+  --chartreuse: #e0ea5e;
+
+  /* primitive / status */
+  --red: #ff5a52;
+
+  /* semantic / text */
+  --text-primary: var(--gray-100);
+  --text-secondary: var(--gray-200);
+  --text-tertiary: var(--gray-300);
+  --text-inverse: var(--gray-700);
+  --text-error: var(--red);
+  /* Not in Figma yet (Matt, 2026-12-08): add it there to match. */
+  --text-chartreuse: var(--chartreuse);
+
+  /* semantic / mat & grid */
+  --mat: var(--gray-700);
+  --grid-minor: var(--gray-600);
+  --grid-major: var(--gray-500);
+
+  /* semantic / surfaces */
+  --surface-overlay: var(--gray-500);
+  --surface-active: var(--gray-600);
+  --surface-plate: color-mix(in srgb, var(--gray-800) 90%, transparent);
+
+  /* semantic / button */
+  --button-background: var(--gray-500);
+  --button-background-hovered: var(--gray-400);
+
+  /* semantic / stars */
+  --star-filled: var(--chartreuse);
+  --star-unfilled: var(--gray-400);
+  --star-hovered: color-mix(in srgb, var(--chartreuse) 50%, transparent);
+
+  /* semantic / badge (the NEW tag) */
+  --badge-background: var(--gray-100);
+
+  /* semantic / highlights */
+  --highlight: var(--chartreuse);
+  --highlight-background: color-mix(in srgb, var(--chartreuse) 22%, transparent);
+
+  /* semantic / borders */
+  --border-light: var(--gray-500);
+  --border-strong: var(--gray-400);
+
+  /* semantic / blur-backdrops */
+  --blur-backdrops: color-mix(in srgb, var(--gray-800) 70%, transparent);
+
+  /* semantic / icon */
+  --icon: var(--gray-200);
+  --icon-hovered: var(--gray-100);
+
+  /* semantic / pill */
+  --pill: var(--gray-600);
+  --pill-selected: var(--chartreuse);
+}
+
+/* The mat's own grey from the very first frame, so nothing flashes black or
+   white between the request and the canvas (or an iframe's first paint). */
 html {
   height: 100%;
   color-scheme: dark;
+  background: var(--mat);
 }
 
 html,
@@ -11,8 +95,8 @@ body {
 
 body {
   height: 100%;
-  color: #e8e8ea;
-  background: #0a0a0c;
+  color: var(--text-primary);
+  background: var(--mat);
   font-family: var(--font-mono), "Courier New", monospace;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -27,4 +111,44 @@ body {
 a {
   color: inherit;
   text-decoration: none;
+}
+
+/* One keyboard focus ring for every control on the site, in the star
+   chartreuse, instead of the browser's default (usually blue) outline. */
+button:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--highlight);
+  outline-offset: 2px;
+}
+
+/*
+ * Deal-in (Canvas.tsx): on the first load, the cards in view start here
+ * (14px low) and are dealt onto the mat from the centre outward, rising into
+ * place. Set on a card's .tilt, so the deal's translate/scale compose with
+ * its resting rotation rather than replacing it. "pending" also covers the server-rendered HTML, so the posters
+ * never pop in one by one before the deal starts.
+ */
+[data-deal="pending"] {
+  opacity: 0;
+  translate: 0 14px;
+  scale: 0.96;
+}
+
+[data-deal="dealt"] {
+  transition:
+    opacity 0.35s ease var(--deal-delay, 0ms),
+    translate 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) var(--deal-delay, 0ms),
+    scale 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) var(--deal-delay, 0ms);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-deal="dealt"] {
+    transition: none;
+  }
+}
+
+/* Embed mode (?embed=1): no search. Hidden by CSS as well as not rendered,
+   so the server-rendered hint is gone from the first frame. */
+html[data-embed] [data-search-hint] {
+  display: none;
 }

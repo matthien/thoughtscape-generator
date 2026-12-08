@@ -16,9 +16,9 @@ export default async function Home() {
 
   if (!letterboxd) return <UsernameForm />;
 
-  let entries;
+  let mat;
   try {
-    entries = await getFeedEntries({ letterboxd, goodreads });
+    mat = await getFeedEntries({ letterboxd, goodreads });
   } catch {
     // Both feeds failed, almost always a mistyped username: send them back
     // to the form with what they typed still filled in.
@@ -33,7 +33,8 @@ export default async function Home() {
 
   return (
     <Canvas
-      entries={entries}
+      entries={mat.entries}
+      renderedAt={mat.renderedAt}
       title={`${letterboxd}'s thoughtscape`}
       changeUsernameAction={clearUsernames}
       shareAction={createShareLink}

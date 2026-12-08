@@ -22,20 +22,42 @@
   position: relative;
   width: calc(140px * var(--card-scale, 1));
   height: calc(210px * var(--card-scale, 1));
-  border: 0.5px solid rgba(117, 117, 117, 0.25);
-  border-radius: 2px 2px 0 0;
-  background-size: cover;
-  background-position: center;
+  border-radius: 0;
   cursor: pointer;
+  /* Visually the book cover's drop-shadow (.bookCover), but as box-shadow:
+     measured 2026-12-07, a drop-shadow filter on all ~86 posters dropped
+     about a fifth of the frames during wheel zoom (worst frames 83-100ms),
+     while box-shadow was as smooth as no shadow at all. box-shadow reads
+     blur as twice drop-shadow's standard deviation, hence the doubled blur
+     values. Books keep the filter: their clipped curl corner needs it, and
+     there are few of them. Don't "fix" the two to match mechanisms. */
+  box-shadow: 0 6px 32px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.45);
   transition: transform 180ms ease, box-shadow 180ms ease, width 220ms ease, height 220ms ease;
+}
+
+/* The star row under the card. Positioned so it paints above the poster or
+   cover: those are positioned too, and positioned elements paint over plain
+   ones regardless of DOM order, so without this the card's shadow fell
+   across the stars and darkened them. */
+.stars {
+  position: relative;
+}
+
+.posterImage {
+  object-fit: cover;
+  border-radius: inherit;
+  /* Same native image-drag conflict as the book cover (see .bookWrap). */
+  -webkit-user-drag: none;
+  user-select: none;
 }
 
 .badge {
   position: absolute;
   left: calc(140px * var(--card-scale, 1) - 23px);
   top: -14px;
-  background: #fff;
-  color: #000;
+  background: var(--badge-background);
+  /* The mat grey rather than pure black, so the site has no #000. */
+  color: var(--text-inverse);
   font-size: 12px;
   letter-spacing: -0.24px;
   padding: 6px 12px;
@@ -47,7 +69,7 @@
 
 .tilt:hover .poster {
   transform: translateY(-4px) scale(1.03);
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 10px 44px rgba(0, 0, 0, 0.55), 0 3px 10px rgba(0, 0, 0, 0.5);
 }
 
 .tilt:hover .badge {
@@ -62,7 +84,7 @@
 
 .tilt.noHover:hover .poster {
   transform: none;
-  box-shadow: none;
+  box-shadow: 0 6px 32px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.45);
 }
 
 .tilt.noHover:hover .badge {
@@ -181,8 +203,9 @@
   width: 168px;
   padding: 4px;
   /* Figma specs rgba(155,155,155,0.25), but over real poster art that
-     drowns; a near-opaque dark panel keeps the text readable anywhere. */
-  background: rgba(43, 43, 46, 0.95);
+     drowns; a near-opaque panel keeps the text readable anywhere. Same grey
+     as the buttons, at 95%. */
+  background: color-mix(in srgb, var(--surface-overlay) 95%, transparent);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -200,11 +223,11 @@
 }
 
 .hoverTitle {
-  color: #fff;
+  color: var(--text-primary);
 }
 
 .hoverDirector {
-  color: #a5a5a5;
+  color: var(--text-secondary);
 }
 
 /* Admin-only hide control. Sits at the card's top-left, mirroring where the
@@ -216,6 +239,8 @@
    deleting anything, and nothing here is destructive. */
 .hideButton {
   position: absolute;
+  /* Above the poster image, which next/image positions absolutely. */
+  z-index: 1;
   /* Offsets are exactly half the box, so the control straddles the corner
      with half its height above the poster's top edge (and half its width
      past the left edge, keeping the overhang even on both axes). */
@@ -229,13 +254,12 @@
   padding: 0;
   border: none;
   border-radius: 4px;
-  background: #2d2d2d;
-  color: rgba(255, 255, 255, 0.8);
+  background: var(--button-background);
+  color: var(--icon);
   cursor: pointer;
-  box-shadow: 0 4px 2px rgba(0, 0, 0, 0.25);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 180ms ease, background 120ms ease;
+  transition: opacity 180ms ease, background 120ms ease, color 120ms ease;
 }
 
 .tilt:hover .hideButton {
@@ -244,5 +268,6 @@
 }
 
 .hideButton:hover {
-  background: #4d4d4d;
+  background: var(--button-background-hovered);
+  color: var(--icon-hovered);
 }

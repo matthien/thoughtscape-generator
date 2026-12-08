@@ -18,16 +18,17 @@ export default async function SharedPage({ params }: { params: Promise<{ token: 
     return <ShareNotice message={`this thoughtscape has expired.\nshared links last ${SHARE_TTL_DAYS} days.`} />;
   }
 
-  let entries;
+  let mat;
   try {
-    entries = await getFeedEntries({ letterboxd: share.letterboxd, goodreads: share.goodreads });
+    mat = await getFeedEntries({ letterboxd: share.letterboxd, goodreads: share.goodreads });
   } catch {
     return <ShareNotice message={"couldn't load this thoughtscape.\nthe feeds may be down or private."} />;
   }
 
   return (
     <Canvas
-      entries={entries}
+      entries={mat.entries}
+      renderedAt={mat.renderedAt}
       title={`${share.letterboxd}'s thoughtscape`}
       basePath={`/s/${token}`}
     />

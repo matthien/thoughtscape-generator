@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import Image from "next/image";
 import type { MediaEntry } from "@/lib/types";
-import { rotationFor, CARD_H } from "@/lib/detailLayout";
+import { rotationFor, CARD_H, CARD_W } from "@/lib/detailLayout";
+import { cardImageSizes, isOptimizable } from "@/lib/images";
 import StarRating from "./StarRating";
 import styles from "./Card.module.css";
 
@@ -56,8 +58,56 @@ function HideControl({
   );
 }
 
-function isRecentlySynced(entry: MediaEntry): boolean {
-  return Date.now() - new Date(entry.created_at).getTime() < NEW_WINDOW_MS;
+function isRecentlySynced(entry: MediaEntry, now: number | undefined): boolean {
+  return (now ?? Date.now()) - new Date(entry.created_at).getTime() < NEW_WINDOW_MS;
+}
+
+/** Where a card is in the first-load deal-in (see Canvas): held back, dealt
+ *  in after a delay in ms, or (undefined) simply shown. */
+export type CardDeal = "pending" | number | undefined;
+
+/** How a card's image loads: the next/image props shared by posters and
+ *  book covers. */
+type ImageLoading = {
+  /** In the first screenful: fetch now, at high priority. Everything else
+   *  lazy-loads as it nears the viewport. */
+  eager?: boolean;
+  /** Inside the canvas's preload zone (see Canvas): fetch now, at low
+   *  priority, so the poster is already there when it's panned into view. */
+  preload?: boolean;
+  /** Zoomed in or opened as the detail poster: ask for the full-size file. */
+  sharp?: boolean;
+  /** Called once, when the image has loaded or failed (or there is none). */
+  onReady?: () => void;
+};
+
+function imageProps(url: string, width: number, { eager, preload, sharp }: ImageLoading) {
+  return {
+    src: url,
+    sizes: cardImageSizes(width, Boolean(sharp)),
+    unoptimized: !isOptimizable(url),
+    loading: eager || preload ? ("eager" as const) : ("lazy" as const),
+    fetchPriority: eager ? ("high" as const) : preload ? ("low" as const) : undefined,
+    draggable: false,
+  };
+}
+
+/** Reports readiness once: on load or error, or straight away for an image
+ *  that finished before React attached its handlers (cached, or loaded from
+ *  the server-rendered HTML before hydration). */
+function useImageReady(onReady: (() => void) | undefined, hasImage: boolean) {
+  const imgRef = useRef<HTMLImageElement>(null);
+  const done = useRef(false);
+  const ready = () => {
+    if (done.current) return;
+    done.current = true;
+    onReady?.();
+  };
+  useEffect(() => {
+    if (!hasImage || imgRef.current?.complete) ready();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return { imgRef, ready };
 }
 
 // Book covers aren't a uniform 2:3 like posters, so this renders at a fixed
@@ -84,11 +134,13 @@ function BookCover({
   onPosterPointerDown,
   onHeightKnown,
   onHide,
+  image,
 }: {
   entry: MediaEntry;
   onClick?: () => void;
   onPosterPointerDown?: (e: React.PointerEvent) => void;
   onHide?: (from: DOMRect) => void;
+  image: ImageLoading;
   /** Reports the cover's rendered world-space height (at the fixed 140px
    *  width) once its natural size is known — the detail-view camera math
    *  needs this since, unlike movie posters, book covers aren't a uniform
@@ -99,12 +151,13 @@ function BookCover({
   // A missing or failed cover shouldn't render a browser broken-image icon —
   // fall back to a plain sized placeholder (the cream page layer showing
   // through) at the same height movie posters use, matching what
-  // posterHeightFor() already assumes for books it knows nothing about.
+  // cardWorldHeight() already assumes for books it knows nothing about.
   const [broken, setBroken] = useState(!entry.cover_url);
   useEffect(() => {
     if (broken) onHeightKnown?.(CARD_H);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [broken]);
+  const { imgRef, ready } = useImageReady(image.onReady, Boolean(entry.cover_url));
 
   return (
     <div
@@ -117,12 +170,16 @@ function BookCover({
       {broken ? (
         <div className={styles.bookCoverFallback} style={{ height: CARD_H }} />
       ) : (
-        <img
-          src={entry.cover_url ?? undefined}
+        // width/height only give the box a starting 2:3 shape; CSS sets
+        // height: auto, so the cover's own ratio takes over once it loads.
+        <Image
+          {...imageProps(entry.cover_url!, BOOK_WIDTH, image)}
           alt=""
+          ref={imgRef}
+          width={BOOK_WIDTH}
+          height={CARD_H}
           title={entry.title}
           className={styles.bookCover}
-          draggable={false}
           style={{
             clipPath: `polygon(0 0, 100% 0, 100% calc(100% - ${CURL}px), calc(100% - ${CURL}px) 100%, 0 100%)`,
           }}
@@ -131,8 +188,12 @@ function BookCover({
             if (img.naturalWidth > 0) {
               onHeightKnown?.((img.naturalHeight * BOOK_WIDTH) / img.naturalWidth);
             }
+            ready();
           }}
-          onError={() => setBroken(true)}
+          onError={() => {
+            setBroken(true);
+            ready();
+          }}
         />
       )}
       <svg className={styles.curl} width={CURL} height={CURL} viewBox="0 0 31 31">
@@ -175,11 +236,18 @@ export default function Card({
   onPosterPointerDown,
   interactive = true,
   dimmed = false,
+  filteredOut = false,
   selected = false,
   rotationOverrideDeg,
   starsOpacity = 1,
   onBookHeightKnown,
   onHide,
+  deal,
+  now,
+  eager,
+  preload,
+  sharp,
+  onImageReady,
 }: {
   entry: MediaEntry;
   onClick?: () => void;
@@ -189,6 +257,9 @@ export default function Card({
   interactive?: boolean;
   /** Fades non-selected cards once the detail view has settled. */
   dimmed?: boolean;
+  /** Doesn't match the filter strip: faded in place and ignores the pointer
+   *  (no hover popover, no click), so drags pass straight through to the mat. */
+  filteredOut?: boolean;
   /** True whenever this card is the one being zoomed into/shown in detail — the 5-star size
    *  boost is suppressed then, since the detail zoom math assumes the base 140x210 card size. */
   selected?: boolean;
@@ -205,8 +276,20 @@ export default function Card({
    *  it sat. The public canvas never passes this, so the control can't appear
    *  there. */
   onHide?: (from: DOMRect) => void;
+  /** First-load deal-in state, from the canvas. */
+  deal?: CardDeal;
+  /** The time the page was rendered, for the NEW badge. The canvas passes
+   *  the server's render time so the badge can't differ between the cached
+   *  HTML and hydration. Defaults to now. */
+  now?: number;
+  /** See ImageLoading. */
+  eager?: boolean;
+  preload?: boolean;
+  sharp?: boolean;
+  onImageReady?: () => void;
 }) {
   const [hovered, setHovered] = useState(false);
+  const [posterBroken, setPosterBroken] = useState(false);
   const isBook = entry.media_type === "book";
   // Books sit upright — no resting tilt (confirmed against the Figma book-card
   // exploration, where all three sample covers render at 0deg).
@@ -215,20 +298,38 @@ export default function Card({
   // The 5-star size boost is a movie-only deviation (see file header); book
   // covers stay a fixed 140px per the build brief regardless of rating.
   const boosted = !isBook && entry.rating === 5 && !selected;
+  const image: ImageLoading = { eager, preload, sharp: sharp || selected, onReady: onImageReady };
+  const { imgRef: posterRef, ready: posterReady } = useImageReady(
+    isBook ? undefined : onImageReady,
+    Boolean(entry.cover_url)
+  );
+  // Sized for the largest the poster is drawn at rest (the 5-star boost), so
+  // the boost toggling on selection doesn't change which file is fetched.
+  const posterWidth = !isBook && entry.rating === 5 ? CARD_W * 1.15 : CARD_W;
 
   return (
     <div
       className={styles.wrapper}
-      style={{ left: entry.x, top: entry.y, opacity: dimmed ? 0.08 : 1 }}
+      style={{
+        left: entry.x,
+        top: entry.y,
+        // The detail view's fade wins when both apply: it's the deeper one.
+        opacity: dimmed ? 0.08 : filteredOut ? 0.15 : 1,
+        // A card still waiting to be dealt in is invisible, so it lets the
+        // pointer through to the mat (dragging works throughout the deal).
+        pointerEvents: filteredOut || deal === "pending" ? "none" : undefined,
+      }}
       onMouseEnter={() => interactive && setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >
       <div
         className={`${styles.tilt} ${onClick || onPosterPointerDown ? "" : styles.noHover}`}
+        data-deal={deal === undefined ? undefined : deal === "pending" ? "pending" : "dealt"}
         style={
           {
             "--rotation": `${rotation}deg`,
             "--card-scale": boosted ? 1.15 : 1,
+            ...(typeof deal === "number" && { "--deal-delay": `${deal}ms` }),
           } as React.CSSProperties
         }
       >
@@ -239,26 +340,40 @@ export default function Card({
             onPosterPointerDown={onPosterPointerDown}
             onHeightKnown={onBookHeightKnown}
             onHide={onHide}
+            image={image}
           />
         ) : (
           <div
             className={styles.poster}
-            style={{
-              backgroundImage: entry.cover_url ? `url(${entry.cover_url})` : undefined,
-              cursor: onPosterPointerDown ? "grab" : undefined,
-            }}
+            style={{ cursor: onPosterPointerDown ? "grab" : undefined }}
             onClick={onClick}
             onPointerDown={onPosterPointerDown}
             title={entry.title}
           >
+            {/* A failed poster leaves an empty box rather than a
+                broken-image icon. */}
+            {entry.cover_url && !posterBroken && (
+              <Image
+                {...imageProps(entry.cover_url, posterWidth, image)}
+                alt=""
+                ref={posterRef}
+                fill
+                className={styles.posterImage}
+                onLoad={posterReady}
+                onError={() => {
+                  setPosterBroken(true);
+                  posterReady();
+                }}
+              />
+            )}
             {onHide && <HideControl title={entry.title} onHide={onHide} />}
           </div>
         )}
-        <div style={{ opacity: starsOpacity }}>
+        <div className={styles.stars} style={{ opacity: starsOpacity }}>
           <StarRating rating={entry.rating ?? 0} />
         </div>
 
-        {isRecentlySynced(entry) && <div className={styles.badge}>NEW</div>}
+        {isRecentlySynced(entry, now) && <div className={styles.badge}>NEW</div>}
 
       </div>
 

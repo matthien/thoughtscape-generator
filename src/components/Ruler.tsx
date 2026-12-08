@@ -4,7 +4,7 @@ import styles from "./Ruler.module.css";
 
 /**
  * Ruler marks along the top and left edges of the viewport, matching the
- * Figma frame: plain small numbers (Inter 9px, #737378) rather than literal
+ * Figma frame: plain small numbers (Inter 9px, #737378, the tertiary text grey) rather than literal
  * tick lines.
  *
  * The ruler is a SCREEN-fixed overlay, not part of the world transform —
@@ -32,6 +32,10 @@ const MIN_LABEL_GAP_PX = 90;
 // Labels near the top-left corner would collide with each other, so the
 // first stretch of each ruler is left blank.
 const CORNER_CLEARANCE_PX = 28;
+
+// The bottom of the left ruler is left blank too: the search hint sits in
+// the bottom-left corner (32px up, ~22px tall), and labels there collide.
+const SEARCH_HINT_CLEARANCE_PX = 62;
 
 function stepFor(scale: number): number {
   return (
@@ -90,6 +94,7 @@ export default function Ruler({
       {yMarks.map((world) => {
         const screen = pan.y + world * scale;
         if (screen < CORNER_CLEARANCE_PX) return null;
+        if (screen > viewport.h - SEARCH_HINT_CLEARANCE_PX) return null;
         return (
           <span
             key={`y${world}`}

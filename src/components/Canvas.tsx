@@ -11,10 +11,16 @@ import {
   rotationFor,
   slugify,
   detailPath,
-  posterHeightFor,
+  cardWorldHeight,
+  isStacked,
+  CARD_W,
+  CARD_H,
 } from "@/lib/detailLayout";
-import { GRID_TILE_URL, centerPan } from "@/lib/mat";
-import Card from "./Card";
+// TITLE_POS is still the middle of the mat: the generator has no title there
+// (the corner panel replaces it), but the camera centres on that spot and
+// the deal-in fans out from it, as on the main site.
+import { TITLE_POS, GRID_TILE_URL, centerPan } from "@/lib/mat";
+import Card, { type CardDeal } from "./Card";
 import DetailsView from "./DetailsView";
 import Ruler from "./Ruler";
 import ShareButton from "./ShareButton";
@@ -27,6 +33,54 @@ const MAX_ZOOM = 2.5;
 
 type Phase = "idle" | "animating" | "details";
 type Transform = { x: number; y: number; scale: number };
+
+// Deal-in: on the first load, the cards in view are dealt onto the mat from
+// the centre outward, each once its poster has loaded.
+const DEAL_STEP_MS = 70;
+const DEAL_MAX_DELAY_MS = 900;
+// A poster slower than this (or failed) is dealt in anyway, with its
+// placeholder, so one slow image can't hold up the deal.
+const DEAL_IMAGE_TIMEOUT_MS = 1500;
+// A card's footprint for "is it in the first screenful": the boosted
+// poster plus its star row.
+const CARD_FOOTPRINT = { w: CARD_W * 1.15, h: CARD_H * 1.15 + 24 };
+// Before the viewport is known (the server render), posters within this
+// distance of the title are fetched eagerly at high priority: a 1440x900
+// screen, counting cards that straddle its edges. The rest load through the
+// preload zone below.
+const EAGER_REACH = { x: 800, y: 580 };
+// Preload zone. The browser's own lazy-loading can't see cards coming here:
+// the mat is a clipped box moved by a transform, so Chrome only counts a
+// poster as "near" once it's actually on screen (measured 2026-12-07: 6s
+// after load, 3 of the 79 posters just off screen had loaded). So once the
+// first screenful is in, the canvas fetches everything within
+// PRELOAD_SCREENS screens of the view itself, nearest first, a few at a time,
+// and the zone follows the camera as you pan and zoom -- the way map tiles
+// load. A card, once preloaded, stays loaded.
+const PRELOAD_SCREENS = 2;
+// How many cards join the zone per step, and how often. Small steps keep
+// the nearest posters at the front of the browser's queue.
+const PRELOAD_BATCH = 6;
+const PRELOAD_STEP_MS = 120;
+// Wait for the camera to settle before re-planning the zone, so a pan in
+// progress doesn't re-sort the queue every frame.
+const PRELOAD_SETTLE_MS = 150;
+// Past this zoom, cards ask for their full-size image (see cardImageSizes).
+const SHARP_ZOOM = 1.15;
+
+// Set after the canvas first mounts in this page load. A remount (in-app
+// navigation, e.g. "make your own" from a shared link) doesn't replay the deal.
+let canvasHasMounted = false;
+function markCanvasMounted() {
+  canvasHasMounted = true;
+}
+
+const clock = () => performance.now();
+
+/** The world-space centre of a card, for ordering the deal. */
+function cardCenter(entry: MediaEntry) {
+  return { x: entry.x + CARD_FOOTPRINT.w / 2, y: entry.y + CARD_FOOTPRINT.h / 2 };
+}
 
 function prefersReducedMotion(): boolean {
   return (
@@ -41,6 +95,7 @@ export default function Canvas({
   changeUsernameAction,
   shareAction,
   basePath = "",
+  renderedAt,
 }: {
   entries: MediaEntry[];
   /** Copy shown in the corner panel; the generator fills it in per visitor. */
@@ -57,6 +112,10 @@ export default function Canvas({
    * link. Detail URLs become <basePath>/film/<slug> so a refresh stays on it.
    */
   basePath?: string;
+  /** When the server rendered the page (ms). The NEW badges are worked out
+   *  from this, not the visitor's clock, so the server HTML and hydration
+   *  always agree. */
+  renderedAt?: number;
 }) {
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1);
@@ -68,6 +127,10 @@ export default function Canvas({
   // independent of the camera's own x/y/scale tween.
   const [t, setT] = useState(0);
   const [animTransform, setAnimTransform] = useState<Transform>({ x: 0, y: 0, scale: 1 });
+  // How far the stacked (phone) review page is scrolled. The poster is a
+  // card on the mat, not part of the page, so the camera moves up by this
+  // much to keep it scrolling with the text below it. Always 0 side by side.
+  const [detailScroll, setDetailScroll] = useState(0);
   const [viewport, setViewport] = useState({ w: 0, h: 0 });
   // The "centered" pan target reset-view glides to. State (not a ref) since
   // it's read during render to decide whether to show the reset button.
@@ -78,6 +141,22 @@ export default function Canvas({
   // Card's onBookHeightKnown); computeZoomTransform falls back to the movie
   // height for the brief window before that.
   const [bookHeights, setBookHeights] = useState<Record<string, number>>({});
+
+  // Once zoomed in past SHARP_ZOOM, every card asks for its full-size image
+  // and keeps it (no switching back on zoom out).
+  const [sharp, setSharp] = useState(false);
+  if (!sharp && zoom > SHARP_ZOOM) setSharp(true);
+
+  // Deal-in. While `dealing`, a card with no entry in `deal` is held back
+  // ("pending"); a number deals it in after that many ms; "show" shows it
+  // with no animation (cards outside the first screenful).
+  const [dealing, setDealing] = useState(() => !canvasHasMounted);
+  const [deal, setDeal] = useState<Record<string, number | "show">>({});
+  const dealPlanRef = useRef<{ start: number; slots: Map<string, number> } | null>(null);
+  const dealReleasedRef = useRef(new Set<string>());
+  // Images that finished before the plan existed (cached, or loaded from
+  // the server HTML before hydration).
+  const dealEarlyRef = useRef(new Set<string>());
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const dragOrigin = useRef({ x: 0, y: 0 });
@@ -94,16 +173,134 @@ export default function Canvas({
     liveRef.current = { pan, zoom, phase };
   });
 
+  // Cards inside the preload zone (see PRELOAD_SCREENS). Grows only.
+  const [preloaded, setPreloaded] = useState<ReadonlySet<string>>(() => new Set());
+  // Set once every card in the first screenful has been dealt (its poster
+  // arrived, or DEAL_IMAGE_TIMEOUT_MS passed), or straight away when there
+  // is no deal. Preloading waits for it so background fetches never compete
+  // with what's on screen.
+  const [firstScreenIn, setFirstScreenIn] = useState(false);
+  useEffect(() => {
+    if (!firstScreenIn || viewport.w === 0) return;
+    let step: ReturnType<typeof setInterval> | undefined;
+    const settle = setTimeout(() => {
+      // The view in world coordinates (world = (screen - pan) / zoom),
+      // grown by PRELOAD_SCREENS screens on every side.
+      const w = viewport.w / zoom;
+      const h = viewport.h / zoom;
+      const left = -pan.x / zoom - w * PRELOAD_SCREENS;
+      const top = -pan.y / zoom - h * PRELOAD_SCREENS;
+      const right = left + w * (1 + 2 * PRELOAD_SCREENS);
+      const bottom = top + h * (1 + 2 * PRELOAD_SCREENS);
+      const centre = { x: (-pan.x + viewport.w / 2) / zoom, y: (-pan.y + viewport.h / 2) / zoom };
+      const queue = entries
+        .filter((e) => !preloaded.has(e.id))
+        .filter((e) => e.x + CARD_FOOTPRINT.w > left && e.x < right && e.y + CARD_FOOTPRINT.h > top && e.y < bottom)
+        .map((e) => {
+          const c = cardCenter(e);
+          return { id: e.id, d: Math.hypot(c.x - centre.x, c.y - centre.y) };
+        })
+        .sort((a, b) => a.d - b.d)
+        .map((q) => q.id);
+      if (queue.length === 0) return;
+      const release = () => {
+        const batch = queue.splice(0, PRELOAD_BATCH);
+        setPreloaded((prev) => new Set([...prev, ...batch]));
+        if (queue.length === 0) clearInterval(step);
+      };
+      release();
+      if (queue.length > 0) step = setInterval(release, PRELOAD_STEP_MS);
+    }, PRELOAD_SETTLE_MS);
+    return () => {
+      clearTimeout(settle);
+      clearInterval(step);
+    };
+    // `preloaded` is read, not reacted to: re-planning on every release
+    // would restart the queue each step.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firstScreenIn, pan, zoom, viewport, entries]);
+
+  function releaseCard(id: string) {
+    const plan = dealPlanRef.current;
+    const slot = plan?.slots.get(id);
+    if (!plan || slot === undefined || dealReleasedRef.current.has(id)) return;
+    dealReleasedRef.current.add(id);
+    // Keep the centre-outward rhythm: a card whose poster arrives early
+    // still waits for its turn; one that arrives late goes straight away.
+    const delay = prefersReducedMotion()
+      ? 0
+      : Math.max(0, Math.round(plan.start + slot - clock()));
+    setDeal((prev) => ({ ...prev, [id]: delay }));
+    if (dealReleasedRef.current.size === plan.slots.size) setFirstScreenIn(true);
+  }
+
+  function onCardImageReady(id: string) {
+    if (!dealing) return;
+    if (!dealPlanRef.current) dealEarlyRef.current.add(id);
+    else releaseCard(id);
+  }
+
   useLayoutEffect(() => {
     const home = centerPan();
     // centerPan() reads window size, so it can only run post-mount; that
-    // makes this setState-in-an-effect unavoidable (same pattern as
-    // AdminCanvas's centerPan() call).
+    // makes this setState-in-an-effect unavoidable.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setHomePan(home);
     fromCameraRef.current = { ...home, scale: 1 };
     setPan(home);
     setViewport({ w: window.innerWidth, h: window.innerHeight });
+  }, []);
+
+  // Plans the deal-in, in the same frame the camera is first centred (still
+  // before the first paint after hydration). Only on the first load, and not
+  // when the page opens straight onto a review (/film/<slug>), whose cards
+  // are simply shown.
+  useLayoutEffect(() => {
+    markCanvasMounted();
+
+    const deepLink = /^\/(film|book)\/.+/.test(window.location.pathname.slice(basePath.length));
+    if (!dealing || deepLink) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setDealing(false);
+      setFirstScreenIn(true);
+      return;
+    }
+
+    const home = centerPan();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const inView: MediaEntry[] = [];
+    const show: Record<string, "show"> = {};
+    for (const e of entries) {
+      const left = e.x + home.x;
+      const top = e.y + home.y;
+      const visible =
+        left < vw && left + CARD_FOOTPRINT.w > 0 && top < vh && top + CARD_FOOTPRINT.h > 0;
+      if (visible) inView.push(e);
+      else show[e.id] = "show";
+    }
+    // Centre outward: nearest the middle of the mat (the title) first.
+    const distance = (e: MediaEntry) => {
+      const c = cardCenter(e);
+      return Math.hypot(c.x - TITLE_POS.x, c.y - TITLE_POS.y);
+    };
+    inView.sort((a, b) => distance(a) - distance(b));
+    dealPlanRef.current = {
+      start: clock(),
+      slots: new Map(inView.map((e, rank) => [e.id, Math.min(rank * DEAL_STEP_MS, DEAL_MAX_DELAY_MS)])),
+    };
+    setDeal(show);
+
+    if (inView.length === 0) {
+      setFirstScreenIn(true);
+      return;
+    }
+    dealEarlyRef.current.forEach(releaseCard);
+    const timeout = window.setTimeout(
+      () => inView.forEach((e) => releaseCard(e.id)),
+      DEAL_IMAGE_TIMEOUT_MS
+    );
+    return () => window.clearTimeout(timeout);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -198,11 +395,19 @@ export default function Canvas({
     return () => el.removeEventListener("wheel", onWheel);
   }, []);
 
-  // Deep-linking: /film/<slug> (movies) or /book/<slug> (books) opens
-  // straight into the detail view (no camera to animate from on a fresh
-  // load), and the browser's back/forward buttons are kept in sync via
-  // popstate. The canvas itself is never unmounted for any of this -- it's
-  // all just state.
+  // Keeps the address bar in step with the detail view
+  // (<basePath>/film/<slug>), so a refresh or a copied link stays on it.
+  function syncUrl(mode: "push" | "replace", state: unknown, url: string) {
+    const full = url === "/" ? basePath || "/" : basePath + url;
+    if (mode === "push") window.history.pushState(state, "", full);
+    else window.history.replaceState(state, "", full);
+  }
+
+  // Deep-linking: /film/<slug> (movies) or /book/<slug> (books), under
+  // basePath, opens straight into the detail view (no camera to animate from
+  // on a fresh load), and the browser's back/forward buttons are kept in
+  // sync via popstate. The canvas itself is never unmounted for any of this
+  // -- it's all just state.
   useEffect(() => {
     function applyFromPath() {
       const match = window.location.pathname.slice(basePath.length).match(/^\/(film|book)\/(.+)$/);
@@ -267,10 +472,10 @@ export default function Canvas({
     zoomTargetRef.current = null;
     fromCameraRef.current = { x: pan.x, y: pan.y, scale: zoom };
     setSelectedIndex(i);
-    window.history.pushState({ selectedIndex: i }, "", basePath + detailPath(entry));
+    syncUrl("push", { selectedIndex: i }, detailPath(entry));
 
     const from: Transform = { x: pan.x, y: pan.y, scale: zoom };
-    const to = computeZoomTransform(entry.x, entry.y, vw, vh, posterHeightFor(entry, bookHeights[entry.id]));
+    const to = computeZoomTransform(entry.x, entry.y, vw, vh, cardWorldHeight(entry, bookHeights[entry.id]));
 
     if (prefersReducedMotion()) {
       setAnimTransform(to);
@@ -286,9 +491,12 @@ export default function Canvas({
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     const entry = entries[selectedIndex];
-    window.history.pushState(null, "", basePath || "/");
+    syncUrl("push", null, "/");
 
-    const from = computeZoomTransform(entry.x, entry.y, vw, vh, posterHeightFor(entry, bookHeights[entry.id]));
+    const from = computeZoomTransform(entry.x, entry.y, vw, vh, cardWorldHeight(entry, bookHeights[entry.id]));
+    // Zoom out from where the poster is on screen now, scrolled or not.
+    from.y -= detailScroll;
+    setDetailScroll(0);
     const to: Transform = { ...fromCameraRef.current };
 
     function settle() {
@@ -313,21 +521,23 @@ export default function Canvas({
     const vh = window.innerHeight;
     const fromEntry = entries[selectedIndex];
     const toEntry = entries[newIndex];
-    window.history.replaceState({ selectedIndex: newIndex }, "", basePath + detailPath(toEntry));
+    syncUrl("replace", { selectedIndex: newIndex }, detailPath(toEntry));
 
     const from = computeZoomTransform(
       fromEntry.x,
       fromEntry.y,
       vw,
       vh,
-      posterHeightFor(fromEntry, bookHeights[fromEntry.id])
+      cardWorldHeight(fromEntry, bookHeights[fromEntry.id])
     );
+    from.y -= detailScroll;
+    setDetailScroll(0);
     const to = computeZoomTransform(
       toEntry.x,
       toEntry.y,
       vw,
       vh,
-      posterHeightFor(toEntry, bookHeights[toEntry.id])
+      cardWorldHeight(toEntry, bookHeights[toEntry.id])
     );
     setSelectedIndex(newIndex);
 
@@ -389,20 +599,75 @@ export default function Canvas({
   const velocityRef = useRef({ vx: 0, vy: 0, t: 0 });
   const lastMoveRef = useRef<{ x: number; y: number; t: number } | null>(null);
 
+  // Two-finger pinch zoom for touch screens (the wheel handler above covers
+  // mouse wheels and trackpad pinch). Fingers on the mat, by pointer id:
+  const pointersRef = useRef(new Map<number, { x: number; y: number }>());
+  // While pinching: the zoom and finger spread when the pinch began, and the
+  // world point under the fingers' midpoint, which is kept under it (the
+  // same anchoring as wheel zoom, so moving both fingers also pans).
+  const pinchRef = useRef<{ dist: number; zoom: number; worldX: number; worldY: number } | null>(
+    null
+  );
+  // The camera as last set by a drag or pinch. liveRef only catches up after
+  // React renders, which can be a move or two behind a fast gesture.
+  const gestureCamRef = useRef<Transform | null>(null);
+
+  function startPinch() {
+    const [a, b] = [...pointersRef.current.values()];
+    const cam = gestureCamRef.current ?? { ...liveRef.current.pan, scale: liveRef.current.zoom };
+    const midX = (a.x + b.x) / 2;
+    const midY = (a.y + b.y) / 2;
+    pinchRef.current = {
+      dist: Math.max(Math.hypot(a.x - b.x, a.y - b.y), 1),
+      zoom: cam.scale,
+      worldX: (midX - cam.x) / cam.scale,
+      worldY: (midY - cam.y) / cam.scale,
+    };
+    setDragging(false);
+  }
+
   function onPointerDown(e: React.PointerEvent) {
     if (selectedIndex !== null) return;
     // Grabbing the mat interrupts any in-flight glide (reset or zoom).
     cancelAnimRef.current?.();
     zoomTargetRef.current = null;
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    (e.target as Element).setPointerCapture(e.pointerId);
+    // A second finger turns the drag into a pinch; a third is ignored.
+    if (pointersRef.current.size === 2) {
+      startPinch();
+      return;
+    }
+    if (pointersRef.current.size > 2) return;
+    gestureCamRef.current = { ...pan, scale: zoom };
     setDragging(true);
     dragOrigin.current = { x: e.clientX, y: e.clientY };
     panOrigin.current = pan;
     lastMoveRef.current = null;
     velocityRef.current = { vx: 0, vy: 0, t: 0 };
-    (e.target as Element).setPointerCapture(e.pointerId);
   }
 
   function onPointerMove(e: React.PointerEvent) {
+    if (pointersRef.current.has(e.pointerId)) {
+      pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+    const pinch = pinchRef.current;
+    if (pinch && pointersRef.current.size >= 2) {
+      const [a, b] = [...pointersRef.current.values()];
+      const scale = Math.min(
+        MAX_ZOOM,
+        Math.max(MIN_ZOOM, (pinch.zoom * Math.hypot(a.x - b.x, a.y - b.y)) / pinch.dist)
+      );
+      const cam = {
+        x: (a.x + b.x) / 2 - pinch.worldX * scale,
+        y: (a.y + b.y) / 2 - pinch.worldY * scale,
+        scale,
+      };
+      gestureCamRef.current = cam;
+      setPan({ x: cam.x, y: cam.y });
+      setZoom(scale);
+      return;
+    }
     if (!dragging) return;
     const now = performance.now();
     const last = lastMoveRef.current;
@@ -414,13 +679,40 @@ export default function Canvas({
       };
     }
     lastMoveRef.current = { x: e.clientX, y: e.clientY, t: now };
-    setPan({
+    const next = {
       x: panOrigin.current.x + (e.clientX - dragOrigin.current.x),
       y: panOrigin.current.y + (e.clientY - dragOrigin.current.y),
-    });
+    };
+    gestureCamRef.current = { ...next, scale: gestureCamRef.current?.scale ?? zoom };
+    setPan(next);
   }
 
-  function onPointerUp() {
+  function onPointerUp(e: React.PointerEvent) {
+    pointersRef.current.delete(e.pointerId);
+    if (pinchRef.current) {
+      // Three fingers down to two: re-anchor the pinch on the two left.
+      if (pointersRef.current.size >= 2) {
+        startPinch();
+        return;
+      }
+      pinchRef.current = null;
+      const [rest] = [...pointersRef.current.values()];
+      const cam = gestureCamRef.current;
+      if (rest && cam) {
+        // One finger still down: carry on panning from where it is, with
+        // no jump. Lifting out of a pinch never flicks into a glide.
+        dragOrigin.current = { x: rest.x, y: rest.y };
+        panOrigin.current = { x: cam.x, y: cam.y };
+        lastMoveRef.current = null;
+        velocityRef.current = { vx: 0, vy: 0, t: 0 };
+        setDragging(true);
+      } else {
+        gestureCamRef.current = null;
+      }
+      return;
+    }
+    if (pointersRef.current.size > 0) return;
+    gestureCamRef.current = null;
     const wasDragging = dragging;
     setDragging(false);
     if (!wasDragging || prefersReducedMotion()) return;
@@ -462,7 +754,8 @@ export default function Canvas({
     camera = animTransform;
   } else {
     const entry = entries[selectedIndex!];
-    camera = computeZoomTransform(entry.x, entry.y, vw, vh, posterHeightFor(entry, bookHeights[entry.id]));
+    camera = computeZoomTransform(entry.x, entry.y, vw, vh, cardWorldHeight(entry, bookHeights[entry.id]));
+    camera.y -= detailScroll;
   }
 
   // Reset-view control only appears once you've wandered at least half a
@@ -475,6 +768,12 @@ export default function Canvas({
   const showReset =
     phase === "idle" && (distance > threshold || Math.abs(zoom - 1) > 0.15);
 
+  function cardDeal(id: string): CardDeal {
+    if (!dealing) return undefined;
+    const state = deal[id];
+    return state === undefined ? "pending" : state === "show" ? undefined : state;
+  }
+
   // Text fades/slides in only during the last 40% of the open animation
   // (and symmetrically disappears first when closing).
   const textOpacity = Math.min(Math.max((t - 0.6) / 0.4, 0), 1);
@@ -486,21 +785,35 @@ export default function Canvas({
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
+      // The browser can still cancel a gesture (a system swipe, a call);
+      // end the drag so the mat isn't left stuck in dragging mode.
+      onPointerCancel={onPointerUp}
     >
       {/* Outside .world on purpose: the ruler is fixed to the viewport
           edges and reverses the camera to label world coordinates, rather
-          than riding along with the transform. */}
-      <Ruler
-        pan={{ x: camera.x, y: camera.y }}
-        scale={camera.scale}
-        viewport={{ w: vw, h: vh }}
-        dimmed={phase !== "idle"}
-      />
+          than riding along with the transform. Not shown on a phone (below
+          the stacked-review width): there it takes space a small screen
+          can't spare. */}
+      {!isStacked(vw) && (
+        <Ruler
+          pan={{ x: camera.x, y: camera.y }}
+          scale={camera.scale}
+          viewport={{ w: vw, h: vh }}
+          dimmed={phase !== "idle"}
+        />
+      )}
 
       <div
         className={styles.world}
         style={{
-          transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.scale})`,
+          // Until the viewport is measured (the server render, and the first
+          // paint before JavaScript runs), centre the title with CSS, which
+          // is exactly where centerPan() puts it, so nothing jumps when the
+          // canvas takes over.
+          transform:
+            vw === 0
+              ? `translate(calc(50vw - ${TITLE_POS.x}px), calc(50vh - ${TITLE_POS.y}px)) scale(1)`
+              : `translate(${camera.x}px, ${camera.y}px) scale(${camera.scale})`,
         }}
       >
         <div
@@ -536,6 +849,15 @@ export default function Canvas({
               onBookHeightKnown={(height) =>
                 setBookHeights((prev) => (prev[entry.id] === height ? prev : { ...prev, [entry.id]: height }))
               }
+              deal={cardDeal(entry.id)}
+              now={renderedAt}
+              eager={
+                Math.abs(cardCenter(entry).x - TITLE_POS.x) < EAGER_REACH.x &&
+                Math.abs(cardCenter(entry).y - TITLE_POS.y) < EAGER_REACH.y
+              }
+              preload={preloaded.has(entry.id)}
+              sharp={sharp}
+              onImageReady={() => onCardImageReady(entry.id)}
             />
           );
         })}
@@ -590,11 +912,12 @@ export default function Canvas({
           return (
             <DetailsView
               entry={selectedEntry}
-              posterH={posterHeightFor(selectedEntry, bookHeights[selectedEntry.id])}
+              worldH={cardWorldHeight(selectedEntry, bookHeights[selectedEntry.id])}
               opacity={textOpacity}
               viewportW={vw}
               viewportH={vh}
               onBack={closeDetails}
+              onScroll={setDetailScroll}
               onLeft={() => leftTarget !== null && navigateToIndex(leftTarget)}
               onRight={() => rightTarget !== null && navigateToIndex(rightTarget)}
               hasLeft={leftTarget !== null}

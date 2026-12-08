@@ -9,8 +9,8 @@
   align-items: flex-start;
   gap: 6px;
   padding: 8px 12px;
-  background: #2d2d2d;
-  color: #ffffff;
+  background: var(--surface-overlay);
+  color: var(--text-primary);
   border-radius: 4px;
   box-shadow: 0 4px 2px rgba(0, 0, 0, 0.25);
   font-size: 12px;
@@ -61,7 +61,7 @@
 }
 
 .expiry {
-  color: #a5a5a5;
+  color: var(--text-secondary);
 }
 
 /* Screen-reader announcement of the toast. */

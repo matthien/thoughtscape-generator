@@ -76,8 +76,12 @@ function overlaps(a: Rect, b: Rect): boolean {
 /**
  * Returns a copy of each entry with x/y filled in. Entries should arrive
  * newest first; that order is what decides who gets the inner spots.
+ * `now` decides which entries count as NEW (and so get the bigger slot).
  */
-export function autoLayout<T extends Placeable>(entries: T[]): (T & { x: number; y: number })[] {
+export function autoLayout<T extends Placeable>(
+  entries: T[],
+  now: number = Date.now()
+): (T & { x: number; y: number })[] {
   // The title copy (296px wide in Canvas.module.css, two short lines) sits
   // centered on TITLE_POS. It's reserved first so no card lands on it.
   const taken: Rect[] = [
@@ -88,7 +92,6 @@ export function autoLayout<T extends Placeable>(entries: T[]): (T & { x: number;
       bottom: TITLE_POS.y + 24 + TITLE_MARGIN,
     },
   ];
-  const now = Date.now();
 
   return entries.map((entry) => {
     const { w, h } = cardSize(entry);

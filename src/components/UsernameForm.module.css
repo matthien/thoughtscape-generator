@@ -32,6 +32,10 @@
 }
 
 .title {
+  /* Set here, not only inherited: it's an <h1>, which browsers draw at 2em
+     of its parent unless told otherwise. */
+  font-size: var(--font-size-14);
+  line-height: var(--line-height-20);
   font-weight: 600;
   color: var(--text-primary);
 }

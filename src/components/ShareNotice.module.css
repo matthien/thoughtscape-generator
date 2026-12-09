@@ -3,7 +3,7 @@
   align-items: center;
   justify-content: center;
   height: 100%;
-  padding: 16px;
+  padding: var(--space-16);
   background-color: var(--mat);
   background-repeat: repeat;
   background-size: 200px 200px;
@@ -14,18 +14,19 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 12px;
-  padding: 12px;
+  gap: var(--space-12);
+  padding: var(--space-12);
   background: color-mix(in srgb, var(--mat) 40%, transparent);
   backdrop-filter: blur(12px);
-  border: 1px solid rgba(150, 152, 158, 0.2);
-  border-radius: 4px;
+  border: var(--border-width-1) solid rgba(150, 152, 158, 0.2);
+  border-radius: var(--radius-4);
   box-shadow: 0 4px 2px rgba(0, 0, 0, 0.25);
 }
 
 .message {
-  font-size: 14px;
-  letter-spacing: -0.28px;
+  font-size: var(--font-size-14);
+  line-height: var(--line-height-20);
+  letter-spacing: var(--tracking-tight);
   color: var(--text-primary);
   white-space: pre-line;
 }
@@ -34,10 +35,15 @@
 .button {
   background: var(--button-background);
   color: var(--text-primary);
-  border-radius: 4px;
-  padding: 8px 14px;
-  font-size: 12px;
-  letter-spacing: -0.24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-4);
+  height: var(--control-height-md);
+  padding: 0 var(--button-padding-width);
+  font-size: var(--font-size-12);
+  line-height: var(--line-height-16);
+  letter-spacing: var(--tracking-tight);
   transition: background 120ms ease;
 }
 
